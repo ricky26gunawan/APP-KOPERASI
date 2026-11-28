@@ -1,0 +1,6 @@
+{
+  "name": "Koperasi PASARIBU",
+  "description": "Sistem manajemen nasabah, pinjaman bunga 20%, tenor 30-36-40 hari fleksibel, ceklist kutipan harian dengan opsi alasan, dan dashboard arus kas.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
