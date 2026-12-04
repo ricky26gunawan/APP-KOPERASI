@@ -24,6 +24,7 @@ import {
   hitungJatuhTempo,
   hitungRincianPinjaman,
   formatRupiah,
+  formatTanggalDDMMYYYY,
 } from './utils/koperasiStorage';
 import { playKeySound } from './utils/sound';
 
@@ -49,8 +50,9 @@ export default function App() {
   const [isTambahKasOpen, setIsTambahKasOpen] = useState(false);
   const [preselectedNasabahId, setPreselectedNasabahId] = useState<string | null>(null);
 
-  // Today Date (YYYY-MM-DD)
-  const todayDate = new Date().toISOString().split('T')[0];
+  // Today Date (Local YYYY-MM-DD)
+  const now = new Date();
+  const todayDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 
   // Theme sync
   useEffect(() => {
@@ -249,8 +251,12 @@ export default function App() {
       playKeySound('action');
       const rincian = hitungRincianPinjaman(data.pokokPinjaman, data.tenorHari, data.persenBunga);
       const jatuhTempo = hitungJatuhTempo(data.tanggalMulai, data.tenorHari);
-      const nextNum = pinjamanList.length + 1;
-      const noPinjaman = `PINJ-2026-${String(nextNum).padStart(3, '0')}`;
+      const maxNum = pinjamanList.reduce((max, p) => {
+        const match = p.noPinjaman.match(/(\d+)$/);
+        const num = match ? parseInt(match[1], 10) : 0;
+        return Math.max(max, num);
+      }, pinjamanList.length);
+      const noPinjaman = `PINJ-2026-${String(maxNum + 1).padStart(3, '0')}`;
 
       const hariTerbayar = data.isSudahBerjalan ? Math.max(0, data.hariTerbayar || 0) : 0;
       const totalTerbayar = data.isSudahBerjalan
@@ -296,7 +302,7 @@ export default function App() {
         setTransaksiKasList((prev) => [...prev, trxKeluar]);
       }
     },
-    [pinjamanList.length, nasabahList]
+    [pinjamanList, nasabahList]
   );
 
   const handleEditPinjaman = useCallback((updatedPinjaman: Pinjaman) => {
@@ -338,6 +344,7 @@ export default function App() {
                 totalTerbayar: p.totalPinjaman,
                 sisaTagihan: 0,
                 status: 'lunas',
+                tanggalLunas: todayDate,
               }
             : p
         )
@@ -358,19 +365,103 @@ export default function App() {
     [pinjamanList, nasabahList, todayDate]
   );
 
+  const handleLunasMaju = useCallback(
+    (params: {
+      pinjamanId: string;
+      nominalBayar: number;
+      potongan: number;
+      tanggalLunas: string;
+      catatan: string;
+      lanjutPinjamanBaru: boolean;
+    }) => {
+      playKeySound('action');
+      const pinj = pinjamanList.find((p) => p.id === params.pinjamanId);
+      if (!pinj) return;
+
+      const nas = nasabahList.find((n) => n.id === pinj.nasabahId);
+      const tgl = params.tanggalLunas || todayDate;
+      const keteranganParts: string[] = [];
+      if (pinj.keterangan) keteranganParts.push(pinj.keterangan);
+      const lunasMajuNote = [
+        `Lunas Maju (${formatTanggalDDMMYYYY(tgl)})`,
+        params.potongan > 0 ? `Potongan ${params.potongan.toLocaleString('id-ID')}` : '',
+        params.catatan || '',
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      keteranganParts.push(lunasMajuNote);
+
+      // Update pinjaman ke status lunas (Lunas Maju)
+      setPinjamanList((prev) =>
+        prev.map((p) =>
+          p.id === params.pinjamanId
+            ? {
+                ...p,
+                totalTerbayar: p.totalTerbayar + params.nominalBayar,
+                sisaTagihan: 0,
+                status: 'lunas',
+                lunasMaju: true,
+                tanggalLunas: tgl,
+                potonganLunasMaju: params.potongan,
+                keterangan: keteranganParts.join(' | '),
+              }
+            : p
+        )
+      );
+
+      if (params.nominalBayar > 0) {
+        const kutId = `kut-lm-${Date.now()}`;
+        const newKutipan: KutipanHarian = {
+          id: kutId,
+          pinjamanId: pinj.id,
+          nasabahId: pinj.nasabahId,
+          tanggal: tgl,
+          status: 'lunas',
+          nominalWajib: pinj.sisaTagihan,
+          nominalBayar: params.nominalBayar,
+          waktuInput: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          catatanPetugas: lunasMajuNote,
+        };
+        setKutipanList((prev) => [newKutipan, ...prev]);
+
+        const trxMasuk: TransaksiKas = {
+          id: `kas-lm-${Date.now()}`,
+          tanggal: tgl,
+          tipe: 'masuk',
+          kategori: 'kutipan_harian',
+          nominal: params.nominalBayar,
+          keterangan: `Lunas Maju ${nas?.nama || 'Nasabah'} (${pinj.noPinjaman})${
+            params.potongan > 0 ? ` [Potongan Rp ${params.potongan.toLocaleString('id-ID')}]` : ''
+          }`,
+          referensiId: kutId,
+        };
+        setTransaksiKasList((prev) => [...prev, trxMasuk]);
+      }
+
+      if (params.lanjutPinjamanBaru) {
+        setPreselectedNasabahId(pinj.nasabahId);
+        setIsCreatePinjamanOpen(true);
+      }
+    },
+    [pinjamanList, nasabahList, todayDate]
+  );
+
   // 3. Kutipan Harian Handlers (Ceklist, Bayar Lunas, Sebagian, Alasan Tidak Bayar)
   const handleBayarLunas = useCallback(
-    (pinjamanId: string, nominal: number) => {
+    (pinjamanId: string, nominal: number, targetDate?: string) => {
       playKeySound('action');
       const pinj = pinjamanList.find((p) => p.id === pinjamanId);
       if (!pinj) return;
 
+      const tgl = targetDate || todayDate;
+      const existingOnDate = kutipanList.find((k) => k.pinjamanId === pinjamanId && k.tanggal === tgl);
       const nas = nasabahList.find((n) => n.id === pinj.nasabahId);
+
       const newKutipan: KutipanHarian = {
         id: `kut-${Date.now()}`,
         pinjamanId,
         nasabahId: pinj.nasabahId,
-        tanggal: todayDate,
+        tanggal: tgl,
         status: 'lunas',
         nominalWajib: pinj.angsuranPerHari,
         nominalBayar: nominal,
@@ -378,13 +469,18 @@ export default function App() {
         catatanPetugas: 'Setoran harian lunas',
       };
 
-      // Add to kutipan list
-      setKutipanList((prev) => [newKutipan, ...prev]);
+      // Replace if there was an entry on the same date, otherwise prepend
+      setKutipanList((prev) => [
+        newKutipan,
+        ...prev.filter((k) => !(k.pinjamanId === pinjamanId && k.tanggal === tgl)),
+      ]);
 
-      // Update loan
-      const newTotalTerbayar = pinj.totalTerbayar + nominal;
+      // Update loan (adjusting for any previous payment on that same date)
+      const prevPaidOnDate = existingOnDate ? existingOnDate.nominalBayar : 0;
+      const prevDayCount = existingOnDate && existingOnDate.status === 'lunas' ? 1 : 0;
+      const newTotalTerbayar = Math.max(0, pinj.totalTerbayar - prevPaidOnDate + nominal);
       const newSisaTagihan = Math.max(0, pinj.totalPinjaman - newTotalTerbayar);
-      const newHariTerbayar = pinj.hariTerbayar + 1;
+      const newHariTerbayar = Math.max(0, pinj.hariTerbayar - prevDayCount + 1);
       const isLunas = newSisaTagihan <= 0;
 
       setPinjamanList((prev) =>
@@ -395,39 +491,45 @@ export default function App() {
                 totalTerbayar: newTotalTerbayar,
                 sisaTagihan: newSisaTagihan,
                 hariTerbayar: newHariTerbayar,
-                status: isLunas ? 'lunas' : 'berjalan',
+                status: isLunas ? 'lunas' : p.status === 'macet' ? 'macet' : 'berjalan',
               }
             : p
         )
       );
 
-      // Record Kas Masuk
+      // Record Kas Masuk (remove old kas entry for replaced kutipan if any)
       const trxMasuk: TransaksiKas = {
         id: `kas-in-${Date.now()}`,
-        tanggal: todayDate,
+        tanggal: tgl,
         tipe: 'masuk',
         kategori: 'kutipan_harian',
         nominal: nominal,
         keterangan: `Kutipan Harian ${nas?.nama || 'Nasabah'} (${pinj.noPinjaman})`,
         referensiId: newKutipan.id,
       };
-      setTransaksiKasList((prev) => [...prev, trxMasuk]);
+      setTransaksiKasList((prev) => [
+        ...(existingOnDate ? prev.filter((t) => t.referensiId !== existingOnDate.id) : prev),
+        trxMasuk,
+      ]);
     },
-    [pinjamanList, nasabahList, todayDate]
+    [pinjamanList, nasabahList, kutipanList, todayDate]
   );
 
   const handleBayarSebagian = useCallback(
-    (pinjamanId: string, nominal: number, catatan: string) => {
+    (pinjamanId: string, nominal: number, catatan: string, targetDate?: string) => {
       playKeySound('action');
       const pinj = pinjamanList.find((p) => p.id === pinjamanId);
       if (!pinj) return;
 
+      const tgl = targetDate || todayDate;
+      const existingOnDate = kutipanList.find((k) => k.pinjamanId === pinjamanId && k.tanggal === tgl);
       const nas = nasabahList.find((n) => n.id === pinj.nasabahId);
+
       const newKutipan: KutipanHarian = {
         id: `kut-${Date.now()}`,
         pinjamanId,
         nasabahId: pinj.nasabahId,
-        tanggal: todayDate,
+        tanggal: tgl,
         status: 'sebagian',
         nominalWajib: pinj.angsuranPerHari,
         nominalBayar: nominal,
@@ -435,11 +537,17 @@ export default function App() {
         catatanPetugas: catatan || 'Setoran sebagian',
       };
 
-      setKutipanList((prev) => [newKutipan, ...prev]);
+      setKutipanList((prev) => [
+        newKutipan,
+        ...prev.filter((k) => !(k.pinjamanId === pinjamanId && k.tanggal === tgl)),
+      ]);
 
       // Update loan
-      const newTotalTerbayar = pinj.totalTerbayar + nominal;
+      const prevPaidOnDate = existingOnDate ? existingOnDate.nominalBayar : 0;
+      const prevDayCount = existingOnDate && existingOnDate.status === 'lunas' ? 1 : 0;
+      const newTotalTerbayar = Math.max(0, pinj.totalTerbayar - prevPaidOnDate + nominal);
       const newSisaTagihan = Math.max(0, pinj.totalPinjaman - newTotalTerbayar);
+      const newHariTerbayar = Math.max(0, pinj.hariTerbayar - prevDayCount);
 
       setPinjamanList((prev) =>
         prev.map((p) =>
@@ -448,7 +556,8 @@ export default function App() {
                 ...p,
                 totalTerbayar: newTotalTerbayar,
                 sisaTagihan: newSisaTagihan,
-                status: newSisaTagihan <= 0 ? 'lunas' : 'berjalan',
+                hariTerbayar: newHariTerbayar,
+                status: newSisaTagihan <= 0 ? 'lunas' : p.status === 'macet' ? 'macet' : 'berjalan',
               }
             : p
         )
@@ -457,29 +566,35 @@ export default function App() {
       // Record Kas Masuk
       const trxMasuk: TransaksiKas = {
         id: `kas-in-${Date.now()}`,
-        tanggal: todayDate,
+        tanggal: tgl,
         tipe: 'masuk',
         kategori: 'kutipan_harian',
         nominal: nominal,
         keterangan: `Kutipan Sebagian ${nas?.nama || 'Nasabah'} (${pinj.noPinjaman})`,
         referensiId: newKutipan.id,
       };
-      setTransaksiKasList((prev) => [...prev, trxMasuk]);
+      setTransaksiKasList((prev) => [
+        ...(existingOnDate ? prev.filter((t) => t.referensiId !== existingOnDate.id) : prev),
+        trxMasuk,
+      ]);
     },
-    [pinjamanList, nasabahList, todayDate]
+    [pinjamanList, nasabahList, kutipanList, todayDate]
   );
 
   const handleTidakBayar = useCallback(
-    (pinjamanId: string, alasan: string, catatan: string) => {
+    (pinjamanId: string, alasan: string, catatan: string, targetDate?: string) => {
       playKeySound('operator');
       const pinj = pinjamanList.find((p) => p.id === pinjamanId);
       if (!pinj) return;
+
+      const tgl = targetDate || todayDate;
+      const existingOnDate = kutipanList.find((k) => k.pinjamanId === pinjamanId && k.tanggal === tgl);
 
       const newKutipan: KutipanHarian = {
         id: `kut-${Date.now()}`,
         pinjamanId,
         nasabahId: pinj.nasabahId,
-        tanggal: todayDate,
+        tanggal: tgl,
         status: 'tidak_bayar',
         nominalWajib: pinj.angsuranPerHari,
         nominalBayar: 0,
@@ -488,9 +603,204 @@ export default function App() {
         waktuInput: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       };
 
-      setKutipanList((prev) => [newKutipan, ...prev]);
+      setKutipanList((prev) => [
+        newKutipan,
+        ...prev.filter((k) => !(k.pinjamanId === pinjamanId && k.tanggal === tgl)),
+      ]);
+
+      // If previous entry on this date had payment, revert it
+      if (existingOnDate && existingOnDate.nominalBayar > 0) {
+        setPinjamanList((prev) =>
+          prev.map((p) => {
+            if (p.id === pinjamanId) {
+              const newTotalTerbayar = Math.max(0, p.totalTerbayar - existingOnDate.nominalBayar);
+              const newSisa = p.totalPinjaman - newTotalTerbayar;
+              const newHariTerbayar = Math.max(
+                0,
+                p.hariTerbayar - (existingOnDate.status === 'lunas' ? 1 : 0)
+              );
+              return {
+                ...p,
+                totalTerbayar: newTotalTerbayar,
+                sisaTagihan: newSisa,
+                hariTerbayar: newHariTerbayar,
+                status: 'berjalan',
+              };
+            }
+            return p;
+          })
+        );
+        setTransaksiKasList((prev) => prev.filter((t) => t.referensiId !== existingOnDate.id));
+      }
     },
-    [pinjamanList, todayDate]
+    [pinjamanList, kutipanList, todayDate]
+  );
+
+  const handleBayarLunasGroup = useCallback(
+    (pinjamanIds: string[], targetDate?: string) => {
+      if (pinjamanIds.length === 0) return;
+      playKeySound('action');
+      const tgl = targetDate || todayDate;
+      const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      const baseStamp = Date.now();
+      const targetIdSet = new Set(pinjamanIds);
+
+      const newKutipanEntries: KutipanHarian[] = [];
+      const newKasEntries: TransaksiKas[] = [];
+      const replacedKutipanIds = new Set<string>();
+      const updatedLoanMap = new Map<string, Partial<Pinjaman>>();
+
+      pinjamanIds.forEach((pinjamanId, idx) => {
+        const pinj = pinjamanList.find((p) => p.id === pinjamanId);
+        if (!pinj || pinj.status === 'lunas' || pinj.sisaTagihan <= 0) return;
+
+        const existingOnDate = kutipanList.find(
+          (k) => k.pinjamanId === pinjamanId && k.tanggal === tgl
+        );
+        if (existingOnDate) {
+          replacedKutipanIds.add(existingOnDate.id);
+        }
+
+        const prevPaidOnDate = existingOnDate ? existingOnDate.nominalBayar : 0;
+        const prevDayCount = existingOnDate && existingOnDate.status === 'lunas' ? 1 : 0;
+        const maxCanPay = Math.max(0, pinj.totalPinjaman - (pinj.totalTerbayar - prevPaidOnDate));
+        const nominal = Math.min(pinj.angsuranPerHari, maxCanPay);
+        if (nominal <= 0) return;
+
+        const nas = nasabahList.find((n) => n.id === pinj.nasabahId);
+        const kutId = `kut-grp-${baseStamp}-${idx}`;
+
+        newKutipanEntries.push({
+          id: kutId,
+          pinjamanId,
+          nasabahId: pinj.nasabahId,
+          tanggal: tgl,
+          status: 'lunas',
+          nominalWajib: pinj.angsuranPerHari,
+          nominalBayar: nominal,
+          waktuInput: nowTime,
+          catatanPetugas: 'Setoran harian lunas (gabungan)',
+        });
+
+        const newTotalTerbayar = Math.max(0, pinj.totalTerbayar - prevPaidOnDate + nominal);
+        const newSisaTagihan = Math.max(0, pinj.totalPinjaman - newTotalTerbayar);
+        const newHariTerbayar = Math.max(0, pinj.hariTerbayar - prevDayCount + 1);
+        const isLunas = newSisaTagihan <= 0;
+
+        updatedLoanMap.set(pinjamanId, {
+          totalTerbayar: newTotalTerbayar,
+          sisaTagihan: newSisaTagihan,
+          hariTerbayar: newHariTerbayar,
+          status: isLunas ? 'lunas' : pinj.status === 'macet' ? 'macet' : 'berjalan',
+        });
+
+        newKasEntries.push({
+          id: `kas-grp-${baseStamp}-${idx}`,
+          tanggal: tgl,
+          tipe: 'masuk',
+          kategori: 'kutipan_harian',
+          nominal,
+          keterangan: `Kutipan Harian ${nas?.nama || 'Nasabah'} (${pinj.noPinjaman})`,
+          referensiId: kutId,
+        });
+      });
+
+      if (newKutipanEntries.length === 0) return;
+
+      setKutipanList((prev) => [
+        ...newKutipanEntries,
+        ...prev.filter((k) => !(targetIdSet.has(k.pinjamanId) && k.tanggal === tgl)),
+      ]);
+
+      setPinjamanList((prev) =>
+        prev.map((p) => {
+          const patch = updatedLoanMap.get(p.id);
+          return patch ? { ...p, ...patch } : p;
+        })
+      );
+
+      setTransaksiKasList((prev) => [
+        ...prev.filter((t) => !(t.referensiId && replacedKutipanIds.has(t.referensiId))),
+        ...newKasEntries,
+      ]);
+    },
+    [pinjamanList, nasabahList, kutipanList, todayDate]
+  );
+
+  const handleTidakBayarGroup = useCallback(
+    (pinjamanIds: string[], alasan: string, catatan: string, targetDate?: string) => {
+      if (pinjamanIds.length === 0) return;
+      playKeySound('operator');
+      const tgl = targetDate || todayDate;
+      const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      const baseStamp = Date.now();
+      const targetIdSet = new Set(pinjamanIds);
+
+      const newKutipanEntries: KutipanHarian[] = [];
+      const revertedKasIds = new Set<string>();
+      const updatedLoanMap = new Map<string, Partial<Pinjaman>>();
+
+      pinjamanIds.forEach((pinjamanId, idx) => {
+        const pinj = pinjamanList.find((p) => p.id === pinjamanId);
+        if (!pinj) return;
+
+        const existingOnDate = kutipanList.find(
+          (k) => k.pinjamanId === pinjamanId && k.tanggal === tgl
+        );
+
+        newKutipanEntries.push({
+          id: `kut-tbg-${baseStamp}-${idx}`,
+          pinjamanId,
+          nasabahId: pinj.nasabahId,
+          tanggal: tgl,
+          status: 'tidak_bayar',
+          nominalWajib: pinj.angsuranPerHari,
+          nominalBayar: 0,
+          alasanTidakBayar: alasan,
+          catatanPetugas: catatan,
+          waktuInput: nowTime,
+        });
+
+        if (existingOnDate && existingOnDate.nominalBayar > 0) {
+          revertedKasIds.add(existingOnDate.id);
+          const newTotalTerbayar = Math.max(0, pinj.totalTerbayar - existingOnDate.nominalBayar);
+          const newSisa = pinj.totalPinjaman - newTotalTerbayar;
+          const newHariTerbayar = Math.max(
+            0,
+            pinj.hariTerbayar - (existingOnDate.status === 'lunas' ? 1 : 0)
+          );
+          updatedLoanMap.set(pinjamanId, {
+            totalTerbayar: newTotalTerbayar,
+            sisaTagihan: newSisa,
+            hariTerbayar: newHariTerbayar,
+            status: 'berjalan',
+          });
+        }
+      });
+
+      if (newKutipanEntries.length === 0) return;
+
+      setKutipanList((prev) => [
+        ...newKutipanEntries,
+        ...prev.filter((k) => !(targetIdSet.has(k.pinjamanId) && k.tanggal === tgl)),
+      ]);
+
+      if (updatedLoanMap.size > 0) {
+        setPinjamanList((prev) =>
+          prev.map((p) => {
+            const patch = updatedLoanMap.get(p.id);
+            return patch ? { ...p, ...patch } : p;
+          })
+        );
+      }
+
+      if (revertedKasIds.size > 0) {
+        setTransaksiKasList((prev) =>
+          prev.filter((t) => !(t.referensiId && revertedKasIds.has(t.referensiId)))
+        );
+      }
+    },
+    [pinjamanList, kutipanList, todayDate]
   );
 
   const handleResetKutipan = useCallback(
@@ -506,11 +816,16 @@ export default function App() {
             if (p.id === kut.pinjamanId) {
               const newTotalTerbayar = Math.max(0, p.totalTerbayar - kut.nominalBayar);
               const newSisa = p.totalPinjaman - newTotalTerbayar;
+              const newHariTerbayar = Math.max(
+                0,
+                p.hariTerbayar - (kut.status === 'lunas' ? 1 : 0)
+              );
               return {
                 ...p,
                 totalTerbayar: newTotalTerbayar,
                 sisaTagihan: newSisa,
-                status: 'berjalan',
+                hariTerbayar: newHariTerbayar,
+                status: newSisa <= 0 ? 'lunas' : 'berjalan',
               };
             }
             return p;
@@ -548,8 +863,8 @@ export default function App() {
     playKeySound('action');
   }, []);
 
-  // Calculate uang berjalan
-  const pinjamanAktif = pinjamanList.filter((p) => p.status === 'berjalan');
+  // Calculate uang berjalan (all unpaid loans including overdue/macet)
+  const pinjamanAktif = pinjamanList.filter((p) => p.status !== 'lunas' && p.sisaTagihan > 0);
   const uangSedangBerjalan = pinjamanAktif.reduce((acc, p) => acc + p.sisaTagihan, 0);
 
   return (
@@ -594,9 +909,12 @@ export default function App() {
             pinjamanList={pinjamanList}
             kutipanList={kutipanList}
             onBayarLunas={handleBayarLunas}
+            onBayarLunasGroup={handleBayarLunasGroup}
             onBayarSebagian={handleBayarSebagian}
             onTidakBayar={handleTidakBayar}
+            onTidakBayarGroup={handleTidakBayarGroup}
             onResetKutipan={handleResetKutipan}
+            onLunasMaju={handleLunasMaju}
             todayDate={todayDate}
           />
         )}
@@ -613,6 +931,8 @@ export default function App() {
               setIsCreatePinjamanOpen(true);
             }}
             onEditPinjaman={handleEditPinjaman}
+            onLunasMaju={handleLunasMaju}
+            todayDate={todayDate}
           />
         )}
 
@@ -623,6 +943,7 @@ export default function App() {
             onCreatePinjaman={handleCreatePinjaman}
             onEditPinjaman={handleEditPinjaman}
             onPelunasanPinjaman={handlePelunasanPinjaman}
+            onLunasMaju={handleLunasMaju}
             onDeletePinjaman={handleDeletePinjaman}
             isCreateModalOpen={isCreatePinjamanOpen}
             onCloseCreateModal={() => setIsCreatePinjamanOpen(false)}
@@ -630,7 +951,12 @@ export default function App() {
               setPreselectedNasabahId(null);
               setIsCreatePinjamanOpen(true);
             }}
+            onOpenPinjamanForNasabah={(nasId) => {
+              setPreselectedNasabahId(nasId);
+              setIsCreatePinjamanOpen(true);
+            }}
             preselectedNasabahId={preselectedNasabahId}
+            todayDate={todayDate}
           />
         )}
 
@@ -653,11 +979,13 @@ export default function App() {
           onCreatePinjaman={handleCreatePinjaman}
           onEditPinjaman={handleEditPinjaman}
           onPelunasanPinjaman={handlePelunasanPinjaman}
+          onLunasMaju={handleLunasMaju}
           onDeletePinjaman={handleDeletePinjaman}
           isCreateModalOpen={isCreatePinjamanOpen}
           onCloseCreateModal={() => setIsCreatePinjamanOpen(false)}
           onOpenCreateModal={() => setIsCreatePinjamanOpen(true)}
           preselectedNasabahId={preselectedNasabahId}
+          todayDate={todayDate}
         />
       )}
 

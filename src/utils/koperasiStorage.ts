@@ -11,12 +11,37 @@ const STORAGE_KEYS = {
   KAS: 'pasaribu_kas_v1',
 };
 
+// Parse YYYY-MM-DD safely in local timezone
+export function parseLocalYMD(dateStr: string): Date {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  return new Date(y || 1970, (m || 1) - 1, d || 1);
+}
+
+// Format Date to internal YYYY-MM-DD in local timezone
+export function formatLocalYMD(date: Date): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(
+    date.getDate()
+  ).padStart(2, '0')}`;
+}
+
+// Format YYYY-MM-DD (or ISO string) to DD/MM/YYYY for UI display
+export function formatTanggalDDMMYYYY(dateStr?: string): string {
+  if (!dateStr) return '-';
+  const clean = dateStr.slice(0, 10);
+  const parts = clean.split('-');
+  if (parts.length !== 3) return dateStr;
+  const [y, m, d] = parts;
+  if (!y || !m || !d) return dateStr;
+  return `${d.padStart(2, '0')}/${m.padStart(2, '0')}/${y}`;
+}
+
 // Calculate Due Date based on starting date and tenor days
 export function hitungJatuhTempo(tanggalMulai: string, tenorHari: number): string {
-  const date = new Date(tanggalMulai);
+  if (!tanggalMulai) return tanggalMulai;
+  const date = parseLocalYMD(tanggalMulai);
   if (isNaN(date.getTime())) return tanggalMulai;
   date.setDate(date.getDate() + tenorHari);
-  return date.toISOString().split('T')[0];
+  return formatLocalYMD(date);
 }
 
 // Format Rupiah currency

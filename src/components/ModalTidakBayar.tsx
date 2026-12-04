@@ -1,12 +1,15 @@
 import React, { useState } from 'react';
 import { X, AlertCircle } from 'lucide-react';
 import { ALASAN_TIDAK_BAYAR_OPTIONS, Nasabah, Pinjaman } from '../types/koperasi';
+import { formatTanggalDDMMYYYY, parseLocalYMD } from '../utils/koperasiStorage';
 
 interface ModalTidakBayarProps {
   isOpen: boolean;
   onClose: () => void;
   nasabah: Nasabah | null;
   pinjaman: Pinjaman | null;
+  targetDate?: string;
+  multiLoanCount?: number;
   onSubmit: (alasan: string, catatan: string) => void;
 }
 
@@ -15,12 +18,20 @@ export const ModalTidakBayar: React.FC<ModalTidakBayarProps> = ({
   onClose,
   nasabah,
   pinjaman,
+  targetDate,
+  multiLoanCount,
   onSubmit,
 }) => {
   const [selectedAlasan, setSelectedAlasan] = useState<string>(ALASAN_TIDAK_BAYAR_OPTIONS[0]);
   const [catatan, setCatatan] = useState<string>('');
 
   if (!isOpen || !nasabah || !pinjaman) return null;
+
+  const formattedTargetDate = targetDate
+    ? `${parseLocalYMD(targetDate).toLocaleDateString('id-ID', {
+        weekday: 'long',
+      })}, ${formatTanggalDDMMYYYY(targetDate)}`
+    : 'Hari Ini';
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -36,7 +47,15 @@ export const ModalTidakBayar: React.FC<ModalTidakBayarProps> = ({
         <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200 dark:border-slate-800 bg-rose-50/50 dark:bg-rose-950/20">
           <div className="flex items-center gap-2 text-rose-700 dark:text-rose-400">
             <AlertCircle className="w-5 h-5" />
-            <h2 className="text-base font-bold">Catat Alasan Tidak Bayar</h2>
+            <div>
+              <h2 className="text-base font-bold leading-tight">
+                Catat Alasan Tidak Bayar
+                {multiLoanCount && multiLoanCount > 1 ? ` (${multiLoanCount} Pinjaman)` : ''}
+              </h2>
+              <span className="text-[11px] font-medium text-rose-600/80 dark:text-rose-300/80">
+                Tanggal: {formattedTargetDate}
+              </span>
+            </div>
           </div>
           <button
             type="button"
@@ -63,7 +82,7 @@ export const ModalTidakBayar: React.FC<ModalTidakBayarProps> = ({
 
           <div>
             <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">
-              Pilih Alasan Tidak Bayar Hari Ini:
+              Pilih Alasan Tidak Bayar ({formattedTargetDate}):
             </label>
             <div className="flex flex-col gap-2">
               {ALASAN_TIDAK_BAYAR_OPTIONS.map((alasan) => (

@@ -13,7 +13,7 @@ import {
   CheckSquare,
 } from 'lucide-react';
 import { Nasabah, Pinjaman, KutipanHarian, TransaksiKas } from '../types/koperasi';
-import { formatRupiah } from '../utils/koperasiStorage';
+import { formatRupiah, formatTanggalDDMMYYYY, parseLocalYMD } from '../utils/koperasiStorage';
 
 interface DashboardViewProps {
   nasabahList: Nasabah[];
@@ -36,8 +36,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onOpenTambahKas,
   todayDate,
 }) => {
-  // 1. Calculate Uang Yang Sedang Berjalan (Active outstanding loans)
-  const pinjamanAktif = pinjamanList.filter((p) => p.status === 'berjalan');
+  // 1. Calculate Uang Yang Sedang Berjalan (Active & overdue/macet outstanding loans)
+  const pinjamanAktif = pinjamanList.filter((p) => p.status !== 'lunas' && p.sisaTagihan > 0);
   const uangSedangBerjalan = pinjamanAktif.reduce((acc, p) => acc + p.sisaTagihan, 0);
   const totalPokokTersalurkan = pinjamanList.reduce((acc, p) => acc + p.pokokPinjaman, 0);
 
@@ -75,7 +75,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div className="flex flex-col gap-1.5 max-w-xl">
             <span className="text-amber-400 font-bold text-xs uppercase tracking-wider flex items-center gap-1.5">
               <Calendar className="w-4 h-4" />
-              <span>Hari Ini: {new Date(todayDate).toLocaleDateString('id-ID', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}</span>
+              <span>
+                Hari Ini: {parseLocalYMD(todayDate).toLocaleDateString('id-ID', { weekday: 'long' })},{' '}
+                {formatTanggalDDMMYYYY(todayDate)}
+              </span>
             </span>
             <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
               Sistem Operasional Koperasi PASARIBU
@@ -374,8 +377,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       <div className="font-semibold text-slate-800 dark:text-slate-200 truncate">
                         {trx.keterangan}
                       </div>
-                      <div className="text-[10px] text-slate-400">
-                        {trx.tanggal}
+                      <div className="text-[10px] text-slate-400 font-mono">
+                        {formatTanggalDDMMYYYY(trx.tanggal)}
                       </div>
                     </div>
                   </div>

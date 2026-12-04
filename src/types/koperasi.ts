@@ -47,6 +47,9 @@ export interface Pinjaman {
   hariTerbayar: number;
   status: StatusPinjaman;
   keterangan?: string;
+  lunasMaju?: boolean;
+  tanggalLunas?: string;
+  potonganLunasMaju?: number;
 }
 
 export interface KutipanHarian {

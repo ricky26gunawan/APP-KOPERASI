@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Wallet, X, ArrowDownLeft, Plus, Check } from 'lucide-react';
-import { formatRupiah } from '../utils/koperasiStorage';
+import { formatLocalYMD, formatRupiah, formatTanggalDDMMYYYY } from '../utils/koperasiStorage';
 import { TransaksiKas } from '../types/koperasi';
 
 interface TambahKasModalProps {
@@ -35,7 +35,7 @@ export const TambahKasModal: React.FC<TambahKasModalProps> = ({
 }) => {
   const [nominal, setNominal] = useState<number>(2000000);
   const [kategori, setKategori] = useState<'modal_awal' | 'kutipan_harian' | 'lainnya'>('modal_awal');
-  const [tanggal, setTanggal] = useState<string>(new Date().toISOString().split('T')[0]);
+  const [tanggal, setTanggal] = useState<string>(formatLocalYMD(new Date()));
   const [keterangan, setKeterangan] = useState<string>('Suntikan modal kas harian koperasi PASARIBU');
 
   if (!isOpen) return null;
@@ -232,9 +232,14 @@ export const TambahKasModal: React.FC<TambahKasModalProps> = ({
           {/* Tanggal & Keterangan */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="sm:col-span-1 flex flex-col gap-1.5">
-              <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                Tanggal Masuk
-              </label>
+              <div className="flex items-center justify-between gap-1">
+                <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                  Tanggal Masuk
+                </label>
+                <span className="text-[10px] font-mono font-bold text-emerald-600 dark:text-emerald-400">
+                  {formatTanggalDDMMYYYY(tanggal)}
+                </span>
+              </div>
               <input
                 type="date"
                 required

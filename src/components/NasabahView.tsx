@@ -14,10 +14,12 @@ import {
   X,
   CreditCard,
   SlidersHorizontal,
+  Sparkles,
 } from 'lucide-react';
 import { Nasabah, Pinjaman } from '../types/koperasi';
-import { formatRupiah } from '../utils/koperasiStorage';
+import { formatLocalYMD, formatRupiah, formatTanggalDDMMYYYY } from '../utils/koperasiStorage';
 import { EditPinjamanModal } from './EditPinjamanModal';
+import { ModalLunasMaju } from './ModalLunasMaju';
 
 interface NasabahViewProps {
   nasabahList: Nasabah[];
@@ -27,6 +29,15 @@ interface NasabahViewProps {
   onDeleteNasabah: (nasabahId: string) => void;
   onOpenPinjamanForNasabah: (nasabahId: string) => void;
   onEditPinjaman?: (updatedPinjaman: Pinjaman) => void;
+  onLunasMaju?: (params: {
+    pinjamanId: string;
+    nominalBayar: number;
+    potongan: number;
+    tanggalLunas: string;
+    catatan: string;
+    lanjutPinjamanBaru: boolean;
+  }) => void;
+  todayDate?: string;
 }
 
 export const NasabahView: React.FC<NasabahViewProps> = ({
@@ -37,6 +48,8 @@ export const NasabahView: React.FC<NasabahViewProps> = ({
   onDeleteNasabah,
   onOpenPinjamanForNasabah,
   onEditPinjaman,
+  onLunasMaju,
+  todayDate,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [wilayahFilter, setWilayahFilter] = useState('semua');
@@ -53,10 +66,14 @@ export const NasabahView: React.FC<NasabahViewProps> = ({
   const [usaha, setUsaha] = useState('');
   const [wilayah, setWilayah] = useState('');
   const [catatan, setCatatan] = useState('');
-  const [tanggalGabung, setTanggalGabung] = useState(new Date().toISOString().split('T')[0]);
+  const [tanggalGabung, setTanggalGabung] = useState(formatLocalYMD(new Date()));
 
-  // Loan editing state
+  // Loan editing & Lunas Maju state
   const [pinjToEdit, setPinjToEdit] = useState<Pinjaman | null>(null);
+  const [pinjToLunasMaju, setPinjToLunasMaju] = useState<{
+    pinjaman: Pinjaman;
+    nasabah: Nasabah;
+  } | null>(null);
 
   // Delete Confirmation Modal
   const [nasabahToDelete, setNasabahToDelete] = useState<Nasabah | null>(null);
@@ -75,7 +92,7 @@ export const NasabahView: React.FC<NasabahViewProps> = ({
     setUsaha('');
     setWilayah('');
     setCatatan('');
-    setTanggalGabung(new Date().toISOString().split('T')[0]);
+    setTanggalGabung(formatLocalYMD(new Date()));
     setIsFormOpen(true);
   };
 
@@ -88,7 +105,7 @@ export const NasabahView: React.FC<NasabahViewProps> = ({
     setUsaha(nas.usaha);
     setWilayah(nas.wilayah);
     setCatatan(nas.catatan || '');
-    setTanggalGabung(nas.tanggalGabung || new Date().toISOString().split('T')[0]);
+    setTanggalGabung(nas.tanggalGabung || formatLocalYMD(new Date()));
     setIsFormOpen(true);
   };
 
@@ -196,7 +213,12 @@ export const NasabahView: React.FC<NasabahViewProps> = ({
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {filteredNasabah.map((nas) => {
           const pinjamanNasabah = pinjamanList.filter((p) => p.nasabahId === nas.id);
-          const pinjamanAktif = pinjamanNasabah.find((p) => p.status === 'berjalan');
+          const pinjamanAktifList = pinjamanNasabah
+            .filter((p) => p.status !== 'lunas' && p.sisaTagihan > 0)
+            .sort((a, b) => b.tanggalMulai.localeCompare(a.tanggalMulai));
+          const pinjamanAktifUtama = pinjamanAktifList[0];
+          const totalKutipanGabungan = pinjamanAktifList.reduce((sum, p) => sum + p.angsuranPerHari, 0);
+          const totalSisaGabungan = pinjamanAktifList.reduce((sum, p) => sum + p.sisaTagihan, 0);
           const totalPinjamanPernah = pinjamanNasabah.length;
 
           return (
@@ -222,13 +244,17 @@ export const NasabahView: React.FC<NasabahViewProps> = ({
                   </div>
 
                   <span
-                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                      pinjamanAktif
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                      pinjamanAktifList.length > 1
+                        ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
+                        : pinjamanAktifList.length === 1
                         ? 'bg-amber-100 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300'
                         : 'bg-slate-100 dark:bg-slate-800 text-slate-500'
                     }`}
                   >
-                    {pinjamanAktif ? 'Pinjaman Aktif' : 'Tidak Ada Pinjaman'}
+                    {pinjamanAktifList.length > 0
+                      ? `${pinjamanAktifList.length} Pinjaman Aktif`
+                      : 'Tidak Ada Pinjaman'}
                   </span>
                 </div>
 
@@ -254,32 +280,108 @@ export const NasabahView: React.FC<NasabahViewProps> = ({
                     <span className="font-mono">{nas.telepon}</span>
                   </div>
 
-                  {/* Pinjaman aktif status banner */}
-                  {pinjamanAktif && (
+                  {/* Grouped Active Loans Banner */}
+                  {pinjamanAktifList.length === 1 && pinjamanAktifUtama && (
                     <div className="mt-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/60 flex flex-col gap-1">
                       <div className="flex justify-between text-[11px]">
                         <span className="text-slate-500">Pinjaman Berjalan:</span>
                         <span className="font-mono-numbers font-bold text-slate-900 dark:text-white">
-                          {formatRupiah(pinjamanAktif.pokokPinjaman)} (+20% Bunga)
+                          {formatRupiah(pinjamanAktifUtama.pokokPinjaman)} (+20% Bunga)
                         </span>
                       </div>
                       <div className="flex justify-between text-[11px]">
                         <span className="text-slate-500">Pencairan Uang:</span>
                         <span className="font-mono text-slate-700 dark:text-slate-300">
-                          {pinjamanAktif.tanggalMulai} (Ke-{pinjamanAktif.hariTerbayar}/{pinjamanAktif.tenorHari} hr)
+                          {formatTanggalDDMMYYYY(pinjamanAktifUtama.tanggalMulai)} (Ke-{pinjamanAktifUtama.hariTerbayar}/{pinjamanAktifUtama.tenorHari} hr)
                         </span>
                       </div>
                       <div className="flex justify-between text-[11px]">
                         <span className="text-slate-500">Kutipan Harian:</span>
                         <span className="font-mono-numbers font-bold text-amber-600 dark:text-amber-400">
-                          {formatRupiah(pinjamanAktif.angsuranPerHari)} / hari
+                          {formatRupiah(pinjamanAktifUtama.angsuranPerHari)} / hari
                         </span>
                       </div>
                       <div className="flex justify-between text-[11px]">
                         <span className="text-slate-500">Sisa Tagihan:</span>
                         <span className="font-mono-numbers font-semibold text-rose-600 dark:text-rose-400">
-                          {formatRupiah(pinjamanAktif.sisaTagihan)}
+                          {formatRupiah(pinjamanAktifUtama.sisaTagihan)}
                         </span>
+                      </div>
+                    </div>
+                  )}
+
+                  {pinjamanAktifList.length > 1 && (
+                    <div className="mt-2 p-2.5 rounded-xl bg-amber-50/60 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800/60 flex flex-col gap-2">
+                      {/* Combined Total Header */}
+                      <div className="flex items-center justify-between text-[11px] pb-1.5 border-b border-amber-200/70 dark:border-amber-800/60">
+                        <div>
+                          <span className="text-[10px] text-amber-800 dark:text-amber-300 font-bold block">
+                            Total Gabungan ({pinjamanAktifList.length} Pinjaman)
+                          </span>
+                          <span className="font-mono-numbers font-extrabold text-amber-700 dark:text-amber-400">
+                            Kutip: {formatRupiah(totalKutipanGabungan)}/hr
+                          </span>
+                        </div>
+                        <div className="text-right">
+                          <span className="text-[10px] text-slate-500 block">Total Sisa</span>
+                          <span className="font-mono-numbers font-extrabold text-rose-600 dark:text-rose-400">
+                            {formatRupiah(totalSisaGabungan)}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Individual active loan items */}
+                      <div className="flex flex-col gap-1.5 max-h-44 overflow-y-auto pr-0.5">
+                        {pinjamanAktifList.map((pinjItem, idx) => (
+                          <div
+                            key={pinjItem.id}
+                            className="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700/70 flex flex-col gap-1 text-[11px]"
+                          >
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="font-mono font-bold text-slate-800 dark:text-slate-200">
+                                #{idx + 1} · {pinjItem.noPinjaman}
+                              </span>
+                              <span className="font-mono text-[10px] text-slate-500">
+                                Cair {formatTanggalDDMMYYYY(pinjItem.tanggalMulai)}
+                              </span>
+                            </div>
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="font-mono-numbers text-amber-600 dark:text-amber-400 font-bold">
+                                {formatRupiah(pinjItem.angsuranPerHari)}/hr
+                              </span>
+                              <span className="font-mono-numbers text-rose-600 dark:text-rose-400 font-semibold">
+                                Sisa {formatRupiah(pinjItem.sisaTagihan)}
+                              </span>
+                            </div>
+                            <div className="flex items-center justify-between gap-1 pt-0.5">
+                              <span className="text-[10px] text-slate-400">
+                                Cicilan {pinjItem.hariTerbayar}/{pinjItem.tenorHari} hr
+                              </span>
+                              <div className="flex items-center gap-1">
+                                {onLunasMaju && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setPinjToLunasMaju({ pinjaman: pinjItem, nasabah: nas })
+                                    }
+                                    className="px-1.5 py-0.5 rounded bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 font-bold text-[10px] cursor-pointer"
+                                  >
+                                    Lunas Maju
+                                  </button>
+                                )}
+                                {onEditPinjaman && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setPinjToEdit(pinjItem)}
+                                    className="px-1.5 py-0.5 rounded bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-semibold text-[10px] cursor-pointer"
+                                  >
+                                    Atur
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        ))}
                       </div>
                     </div>
                   )}
@@ -291,34 +393,43 @@ export const NasabahView: React.FC<NasabahViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setSelectedDetailNasabah(nas)}
-                  className="px-2.5 py-1.5 rounded-lg text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 font-semibold transition-colors"
+                  className="px-2.5 py-1.5 rounded-lg text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 font-semibold transition-colors cursor-pointer"
                 >
                   Riwayat ({totalPinjamanPernah})
                 </button>
 
-                <div className="flex items-center gap-1 ml-auto">
-                  {pinjamanAktif && onEditPinjaman && (
+                <div className="flex items-center gap-1 ml-auto flex-wrap">
+                  {pinjamanAktifList.length === 1 && pinjamanAktifUtama && onLunasMaju && (
                     <button
                       type="button"
-                      onClick={() => setPinjToEdit(pinjamanAktif)}
+                      onClick={() => setPinjToLunasMaju({ pinjaman: pinjamanAktifUtama, nasabah: nas })}
+                      className="px-2.5 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:hover:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300 font-bold text-xs flex items-center gap-1 transition-colors cursor-pointer"
+                      title="Lunas Maju / Pelunasan Dipercepat"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>Lunas Maju</span>
+                    </button>
+                  )}
+                  {pinjamanAktifList.length === 1 && pinjamanAktifUtama && onEditPinjaman && (
+                    <button
+                      type="button"
+                      onClick={() => setPinjToEdit(pinjamanAktifUtama)}
                       className="px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 font-semibold text-xs flex items-center gap-1 transition-colors cursor-pointer"
                       title="Sesuaikan tanggal pengambilan & riwayat angsuran manual"
                     >
                       <SlidersHorizontal className="w-3.5 h-3.5" />
-                      <span>Atur Pinjaman</span>
+                      <span>Atur</span>
                     </button>
                   )}
-                  {!pinjamanAktif && (
-                    <button
-                      type="button"
-                      onClick={() => onOpenPinjamanForNasabah(nas.id)}
-                      className="px-2.5 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-800 dark:text-amber-300 font-bold transition-colors flex items-center gap-1"
-                      title="Buka Pinjaman Baru"
-                    >
-                      <CreditCard className="w-3.5 h-3.5" />
-                      <span>Pinjam</span>
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => onOpenPinjamanForNasabah(nas.id)}
+                    className="px-2.5 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-800 dark:text-amber-300 font-bold transition-colors flex items-center gap-1 cursor-pointer"
+                    title={pinjamanAktifList.length > 0 ? 'Tambah Pinjaman Baru lagi untuk nasabah ini' : 'Buka Pinjaman Baru'}
+                  >
+                    <CreditCard className="w-3.5 h-3.5" />
+                    <span>{pinjamanAktifList.length > 0 ? '+ Pinjam' : 'Pinjam'}</span>
+                  </button>
 
                   <button
                     type="button"
@@ -448,9 +559,14 @@ export const NasabahView: React.FC<NasabahViewProps> = ({
 
               {/* Tanggal Bergabung */}
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Tanggal Bergabung / Terdaftar Sebagai Anggota *
-                </label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Tanggal Bergabung / Terdaftar Sebagai Anggota *
+                  </label>
+                  <span className="text-[11px] font-mono font-bold text-amber-600 dark:text-amber-400">
+                    {formatTanggalDDMMYYYY(tanggalGabung)}
+                  </span>
+                </div>
                 <input
                   type="date"
                   required
@@ -514,9 +630,11 @@ export const NasabahView: React.FC<NasabahViewProps> = ({
               </div>
             </div>
 
-            {pinjamanList.some((p) => p.nasabahId === nasabahToDelete.id && p.status === 'berjalan') ? (
+            {pinjamanList.some(
+              (p) => p.nasabahId === nasabahToDelete.id && p.status !== 'lunas' && p.sisaTagihan > 0
+            ) ? (
               <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/50 text-xs text-rose-700 dark:text-rose-300">
-                <strong>Peringatan Penting:</strong> Nasabah ini masih memiliki pinjaman yang sedang berjalan di lapangan! Jika dihapus, catatan pinjaman terkait juga akan dibersihkan.
+                <strong>Peringatan Penting:</strong> Nasabah ini masih memiliki pinjaman yang belum lunas di lapangan! Jika dihapus, catatan pinjaman terkait juga akan dibersihkan.
               </div>
             ) : (
               <p className="text-xs text-slate-600 dark:text-slate-400">
@@ -584,7 +702,7 @@ export const NasabahView: React.FC<NasabahViewProps> = ({
               </div>
               <div>
                 <span className="text-slate-400 block text-[10px]">Bergabung</span>
-                <span>{selectedDetailNasabah.tanggalGabung}</span>
+                <span className="font-mono">{formatTanggalDDMMYYYY(selectedDetailNasabah.tanggalGabung)}</span>
               </div>
             </div>
 
@@ -609,25 +727,54 @@ export const NasabahView: React.FC<NasabahViewProps> = ({
                           <span
                             className={`px-2 py-0.5 rounded text-[10px] font-bold ${
                               pinj.status === 'lunas'
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : 'bg-amber-100 text-amber-800'
+                                ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                : pinj.status === 'macet'
+                                ? 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300'
+                                : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
                             }`}
                           >
-                            {pinj.status.toUpperCase()}
+                            {pinj.status === 'lunas' && pinj.lunasMaju
+                              ? 'LUNAS MAJU'
+                              : pinj.status.toUpperCase()}
                           </span>
                         </div>
                         <div className="text-slate-500 mt-1">
                           Pokok: {formatRupiah(pinj.pokokPinjaman)} (+20% = {formatRupiah(pinj.totalPinjaman)}) · Tenor {pinj.tenorHari} Hari
                         </div>
+                        {pinj.lunasMaju && pinj.tanggalLunas && (
+                          <div className="text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold mt-0.5">
+                            Lunas Maju pada {formatTanggalDDMMYYYY(pinj.tanggalLunas)}
+                            {pinj.potonganLunasMaju ? ` (Potongan ${formatRupiah(pinj.potonganLunasMaju)})` : ''}
+                          </div>
+                        )}
                       </div>
 
-                      <div className="text-left sm:text-right font-mono-numbers">
-                        <div className="font-bold text-slate-900 dark:text-white">
-                          Kutipan: {formatRupiah(pinj.angsuranPerHari)} / hr
+                      <div className="flex items-center gap-3 w-full sm:w-auto justify-between sm:justify-end">
+                        <div className="text-left sm:text-right font-mono-numbers">
+                          <div className="font-bold text-slate-900 dark:text-white">
+                            Kutipan: {formatRupiah(pinj.angsuranPerHari)} / hr
+                          </div>
+                          <div className="text-slate-500 text-[11px]">
+                            Sisa: {formatRupiah(pinj.sisaTagihan)}
+                          </div>
                         </div>
-                        <div className="text-slate-500 text-[11px]">
-                          Sisa: {formatRupiah(pinj.sisaTagihan)}
-                        </div>
+
+                        {pinj.status !== 'lunas' && pinj.sisaTagihan > 0 && onLunasMaju && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedDetailNasabah(null);
+                              setPinjToLunasMaju({
+                                pinjaman: pinj,
+                                nasabah: selectedDetailNasabah,
+                              });
+                            }}
+                            className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] flex items-center gap-1 cursor-pointer shrink-0"
+                          >
+                            <Sparkles className="w-3 h-3" />
+                            <span>Lunas Maju</span>
+                          </button>
+                        )}
                       </div>
                     </div>
                   ))}
@@ -657,6 +804,18 @@ export const NasabahView: React.FC<NasabahViewProps> = ({
           if (onEditPinjaman) onEditPinjaman(updated);
         }}
       />
+
+      {/* Modal Lunas Maju Per Nasabah */}
+      {onLunasMaju && (
+        <ModalLunasMaju
+          isOpen={!!pinjToLunasMaju}
+          onClose={() => setPinjToLunasMaju(null)}
+          pinjaman={pinjToLunasMaju?.pinjaman || null}
+          nasabah={pinjToLunasMaju?.nasabah || null}
+          todayDate={todayDate || formatLocalYMD(new Date())}
+          onConfirmLunasMaju={onLunasMaju}
+        />
+      )}
     </div>
   );
 };

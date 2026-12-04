@@ -11,7 +11,7 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import { Pinjaman } from '../types/koperasi';
-import { formatRupiah, hitungJatuhTempo, hitungRincianPinjaman } from '../utils/koperasiStorage';
+import { formatLocalYMD, formatRupiah, formatTanggalDDMMYYYY, hitungJatuhTempo, hitungRincianPinjaman } from '../utils/koperasiStorage';
 
 interface EditPinjamanModalProps {
   isOpen: boolean;
@@ -154,24 +154,29 @@ export const EditPinjamanModal: React.FC<EditPinjamanModalProps> = ({
                 <span>Tanggal Pengambilan / Pencairan Uang *</span>
               </label>
               <span className="text-[11px] text-slate-500 font-mono">
-                Jatuh Tempo: <span className="font-bold text-slate-800 dark:text-slate-200">{tanggalJatuhTempo}</span>
+                Jatuh Tempo: <span className="font-bold text-slate-800 dark:text-slate-200">{formatTanggalDDMMYYYY(tanggalJatuhTempo)}</span>
               </span>
             </div>
 
-            <input
-              type="date"
-              required
-              value={tanggalMulai}
-              onChange={(e) => setTanggalMulai(e.target.value)}
-              className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white text-xs font-mono focus:ring-2 focus:ring-amber-500 focus:outline-none"
-            />
+            <div className="flex items-center gap-2">
+              <input
+                type="date"
+                required
+                value={tanggalMulai}
+                onChange={(e) => setTanggalMulai(e.target.value)}
+                className="flex-1 h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white text-xs font-mono focus:ring-2 focus:ring-amber-500 focus:outline-none"
+              />
+              <span className="px-2.5 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-mono font-bold text-amber-600 dark:text-amber-400 shrink-0">
+                {formatTanggalDDMMYYYY(tanggalMulai)}
+              </span>
+            </div>
 
             {/* Quick date shortcuts */}
             <div className="flex items-center gap-1.5 flex-wrap mt-1">
               <span className="text-[10px] text-slate-400 font-medium">Pilihan cepat:</span>
               <button
                 type="button"
-                onClick={() => setTanggalMulai(new Date().toISOString().split('T')[0])}
+                onClick={() => setTanggalMulai(formatLocalYMD(new Date()))}
                 className="px-2 py-0.5 rounded-md text-[11px] bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-650 text-slate-700 dark:text-slate-200"
               >
                 Hari Ini

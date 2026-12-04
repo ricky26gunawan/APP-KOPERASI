@@ -12,7 +12,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { TransaksiKas } from '../types/koperasi';
-import { formatRupiah } from '../utils/koperasiStorage';
+import { formatRupiah, formatTanggalDDMMYYYY } from '../utils/koperasiStorage';
 import { ConfirmModal } from './ConfirmModal';
 import { TambahKasModal } from './TambahKasModal';
 
@@ -84,7 +84,7 @@ export const BukuKasView: React.FC<BukuKasViewProps> = ({
     const headers = ['ID', 'Tanggal', 'Tipe', 'Kategori', 'Nominal (Rp)', 'Keterangan'];
     const rows = transaksiKasList.map((t) => [
       t.id,
-      t.tanggal,
+      formatTanggalDDMMYYYY(t.tanggal),
       t.tipe.toUpperCase(),
       t.kategori,
       t.nominal,
@@ -290,7 +290,7 @@ export const BukuKasView: React.FC<BukuKasViewProps> = ({
                 filteredList.map((trx) => (
                   <tr key={trx.id} className="hover:bg-slate-50/80 dark:hover:bg-slate-850/60 transition-colors">
                     <td className="py-3 px-4 font-mono text-slate-600 dark:text-slate-400 whitespace-nowrap">
-                      {trx.tanggal}
+                      {formatTanggalDDMMYYYY(trx.tanggal)}
                     </td>
                     <td className="py-3 px-4 whitespace-nowrap">
                       <span
